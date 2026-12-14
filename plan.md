@@ -20,15 +20,15 @@ Karobar ERP is a cloud ERP built for Indian businesses. It covers GST-ready bill
 | Layer | Choice |
 | :---- | :---- |
 | Frontend | React (pure JavaScript, no TypeScript), Vite, React Router, TanStack Query |
-| UI | shadcn/ui \+ Tailwind CSS, Lucide icons, TanStack Table, Recharts |
+| UI | shadcn ui + Tailwind CSS, Lucide icons, TanStack Table, Recharts |
 | Backend | Node.js, Express.js (pure JavaScript) |
 | Database | MySQL with dizzle |
 | Auth | JWT access and refresh tokens, bcrypt, role-based access control (RBAC) |
 | Payments | Razorpay (subscriptions, payment links, webhooks, UPI, cards, netbanking) |
-| Files | S3-compatible storage for invoices, PDFs, and attachments |
-| Jobs | BullMQ with Redis for emails, PDFs, reminders, and webhooks |
-| Dev tools | Claude Code and Antigravity for coding, review, and test generation |
-| Hosting | Docker, Nginx, managed MySQL, CI/CD via GitHub Actions |
+| Files |local storage for invoices, PDFs, and attachments |
+| Jobs | SMTP emails, PDFs, reminders, and webhooks |
+| Dev tools | Claude Code and Antigravity for coding and review |
+| Hosting | VPS |
 
 *Note: MySQL is used in place of MongoDB, so the stack is MERN with MySQL.*
 
@@ -39,7 +39,7 @@ Karobar ERP is a cloud ERP built for Indian businesses. It covers GST-ready bill
 | \# | Module | Key Features |
 | :---- | :---- | :---- |
 | C1 | Org and Auth | Company onboarding, GSTIN and PAN capture, users, roles, permissions, login, password reset |
-| C2 | CRM and Leads | Leads, contacts, pipeline stages, follow-up reminders, lead to customer conversion |
+| C2 | CRM and Leads | Leads, contacts, pipeline stages, follow-up reminders, lead to customer conversion | Projects | tasks,
 | C3 | Sales and Invoicing | Quotes, sales orders, GST invoices (CGST, SGST, IGST), credit notes, PDF output, HSN/SAC |
 | C4 | Purchase and Vendors | Vendor master, purchase orders, GRN, bills, debit notes, payables |
 | C5 | Inventory and Warehouse | Items, categories, units, stock in and out, batch and expiry, low stock alerts, stock transfer |
@@ -55,7 +55,7 @@ Karobar ERP is a cloud ERP built for Indian businesses. It covers GST-ready bill
 | :---- | :---- | :---- |
 | A1 | Point of Sale (POS) | Fast billing screen, barcode, cash and UPI split, shift close, offline draft |
 | A2 | Manufacturing | Bill of materials, work orders, production entry, scrap and wastage |
-| A3 | Projects and Timesheets | Projects, tasks, time logs, project cost and profit view |
+| A3 | Timesheets | time logs, project cost and profit view |
 | A4 | E-Invoice and E-Way Bill | IRN generation, e-way bill support, GSTN-linked status tracking |
 | A5 | Payroll and Statutory | Payslips, PF, ESI, professional tax, TDS basic, salary reports |
 
