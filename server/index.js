@@ -1,14 +1,32 @@
-import express from "express";
+import "dotenv/config";
+import { pathToFileURL } from "node:url";
+import { app } from "./app.js";
+import { closeDatabase } from "./db.js";
+import { migrate } from "./migrate.js";
 
-const app = express();
-const PORT = Number(process.env.API_PORT || 3001);
+export async function startServer() {
+  const port = Number(process.env.API_PORT || 3001);
 
-app.use(express.json());
+  await migrate();
+  const server = app.listen(port, () => {
+    console.log(`Karobar ERP API listening on port ${port}`);
+  });
 
-app.get("/api/health", (req, res) => {
-  res.json({ status: "ok", service: "karobar-erp-api", time: new Date().toISOString() });
-});
+  const shutdown = () => {
+    server.close(async () => {
+      await closeDatabase();
+      process.exit(0);
+    });
+  };
 
-app.listen(PORT, () => {
-  console.log(`Karobar ERP API listening on port ${PORT}`);
-});
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+  return server;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  startServer().catch((error) => {
+    console.error("Unable to start Karobar ERP API:", error);
+    process.exitCode = 1;
+  });
+}

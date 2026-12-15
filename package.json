@@ -4,6 +4,8 @@
   "scripts": {
     "dev": "concurrently -n api,web -c blue,green \"node --watch server/index.js\" \"vite\"",
     "build": "vite build",
+    "test": "node --test",
+    "db:migrate": "node server/migrate.js",
     "server": "node server/index.js",
     "start": "node server/index.js",
     "preview": "vite preview"
@@ -18,9 +20,15 @@
   "homepage": "https://github.com/ilyaz17/karobarerp#readme",
   "dependencies": {
     "@radix-ui/react-slot": "^1.5.3",
+    "bcryptjs": "^3.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "dotenv": "^18.0.10",
+    "drizzle-orm": "^0.45.4",
     "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "mysql2": "^3.26.7",
+    "nodemailer": "^10.6.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
