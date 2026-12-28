@@ -84,6 +84,7 @@ export function hasPermission(permissions, requiredPermission) {
 
 const availablePermissions = new Set([
   "organization:read",
+  "organization:update",
   "users:read",
   "users:invite",
 ]);

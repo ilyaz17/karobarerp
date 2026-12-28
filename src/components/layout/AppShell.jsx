@@ -5,7 +5,13 @@ import { useAuth } from "@/lib/auth";
 
 // Sidebar entries are grouped by module. Only C1 (Org and Auth) exists so far.
 const navGroups = [
-  { group: "Org and Auth (C1)", items: [{ to: "/", label: "Overview" }] },
+  {
+    group: "Org and Auth (C1)",
+    items: [
+      { to: "/", label: "Overview" },
+      { to: "/settings/company", label: "Company settings" },
+    ],
+  },
 ];
 
 function Sidebar() {

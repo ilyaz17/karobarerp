@@ -139,30 +139,6 @@ usersRouter.patch(
   },
 );
 
-usersRouter.get(
-  "/organization",
-  authenticate,
-  requirePermission("organization:read"),
-  async (req, res, next) => {
-    try {
-      const { rows } = await query(
-        `SELECT id, name, gstin, pan, created_at AS "createdAt"
-           FROM organizations
-          WHERE id = $1
-          LIMIT 1`,
-        [req.auth.organizationId],
-      );
-      const organization = rows[0];
-      if (!organization) {
-        throw new HttpError(404, "Organization not found");
-      }
-      return res.json({ organization });
-    } catch (error) {
-      return next(error);
-    }
-  },
-);
-
 usersRouter.post(
   "/users/invitations",
   authenticate,

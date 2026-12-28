@@ -2,6 +2,7 @@ import express from "express";
 import { HttpError } from "./errors.js";
 import { authRouter } from "./routes/auth.js";
 import { usersRouter } from "./routes/users.js";
+import { organizationRouter } from "./routes/organization.js";
 
 const app = express();
 const allowedOrigin = process.env.FRONTEND_ORIGIN || "http://localhost:5173";
@@ -28,6 +29,7 @@ app.get("/api/health", (req, res) => {
 });
 
 app.use("/api/auth", authRouter);
+app.use("/api", organizationRouter);
 app.use("/api", usersRouter);
 
 app.use((req, res) => {

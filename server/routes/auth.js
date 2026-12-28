@@ -112,7 +112,7 @@ authRouter.post("/signup", rateLimit({ max: 5, windowMs: 60 * 60 * 1000 }), asyn
           JSON.stringify(["*"]),
           now,
           "Admin",
-          JSON.stringify(["organization:read", "users:read", "users:invite"]),
+          JSON.stringify(["organization:read", "organization:update", "users:read", "users:invite"]),
           "Member",
           JSON.stringify(["organization:read"]),
         ],
