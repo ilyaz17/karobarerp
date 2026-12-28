@@ -3,6 +3,7 @@ import AppShell from "@/components/layout/AppShell";
 import Login from "@/pages/Login";
 import Signup from "@/pages/Signup";
 import Home from "@/pages/Home";
+import CompanySettings from "@/pages/CompanySettings";
 import { useAuth } from "@/lib/auth";
 
 function RequireAuth({ children }) {
@@ -29,6 +30,7 @@ export default function App() {
         }
       >
         <Route path="/" element={<Home />} />
+        <Route path="/settings/company" element={<CompanySettings />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
