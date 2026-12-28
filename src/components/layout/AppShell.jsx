@@ -1,6 +1,7 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth";
 
 // Sidebar entries are grouped by module. Only C1 (Org and Auth) exists so far.
 const navGroups = [
@@ -41,16 +42,22 @@ function Sidebar() {
 }
 
 function Topbar() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  async function handleLogout() {
+    await logout();
+    navigate("/login", { replace: true });
+  }
+
   return (
     <header className="flex h-14 items-center justify-between border-b bg-card px-4">
       <span className="font-semibold md:hidden">Karobar ERP</span>
-      <span className="hidden text-sm text-muted-foreground md:inline">Company name appears here after onboarding</span>
+      <span className="hidden text-sm text-muted-foreground md:inline">{user?.email}</span>
       <div className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" asChild>
-          <NavLink to="/login">Log in</NavLink>
-        </Button>
-        <Button size="sm" asChild>
-          <NavLink to="/signup">Sign up</NavLink>
+        <span className="text-sm">{user?.name}</span>
+        <Button variant="ghost" size="sm" onClick={handleLogout}>
+          Log out
         </Button>
       </div>
     </header>
