@@ -59,8 +59,7 @@ crmRouter.get("/crm/summary", authenticate, requirePermission("crm:read"), async
         COALESCE(sum(value) FILTER (WHERE stage NOT IN ('won','lost')),0)::float8 AS pipeline_value
         FROM crm_leads WHERE organization_id=$1`, [req.auth.organizationId]),
       query(`SELECT ${columns} FROM crm_leads
-        WHERE organization_id=$1 AND follow_up_at IS NOT NULL AND follow_up_at >= now()
-          AND stage NOT IN ('won','lost')
+        WHERE organization_id=$1 AND follow_up_at IS NOT NULL AND stage NOT IN ('won','lost')
         ORDER BY follow_up_at ASC LIMIT 5`, [req.auth.organizationId]),
     ]);
     return res.json({ summary: counts.rows[0], upcomingFollowUps: followups.rows });
