@@ -1,9 +1,7 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
-import { and, eq, gt } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { getDatabase } from "../db.js";
-import { invitations, organizations, roles, users } from "../schema.js";
+import { query, withTransaction } from "../db.js";
 import { authenticate, requirePermission } from "../auth.js";
 import {
   hashToken,
@@ -39,24 +37,21 @@ function isBuiltInRole(name) {
 
 usersRouter.get("/users", authenticate, requirePermission("users:read"), async (req, res, next) => {
   try {
-    const db = getDatabase();
-    const result = await db
-      .select({
-        id: users.id,
-        name: users.name,
-        email: users.email,
-        status: users.status,
-        roleId: roles.id,
-        role: roles.name,
-        createdAt: users.createdAt,
-      })
-      .from(users)
-      .innerJoin(
-        roles,
-        and(eq(roles.id, users.roleId), eq(roles.organizationId, users.organizationId)),
-      )
-      .where(eq(users.organizationId, req.auth.organizationId));
-    return res.json({ users: result });
+    const { rows } = await query(
+      `SELECT u.id,
+              u.name,
+              u.email,
+              u.status,
+              r.id AS "roleId",
+              r.name AS role,
+              u.created_at AS "createdAt"
+         FROM users u
+         JOIN roles r
+           ON r.id = u.role_id AND r.organization_id = u.organization_id
+        WHERE u.organization_id = $1`,
+      [req.auth.organizationId],
+    );
+    return res.json({ users: rows });
   } catch (error) {
     return next(error);
   }
@@ -64,16 +59,13 @@ usersRouter.get("/users", authenticate, requirePermission("users:read"), async (
 
 usersRouter.get("/roles", authenticate, requirePermission("users:read"), async (req, res, next) => {
   try {
-    const db = getDatabase();
-    const result = await db
-      .select({
-        id: roles.id,
-        name: roles.name,
-        permissions: roles.permissions,
-      })
-      .from(roles)
-      .where(eq(roles.organizationId, req.auth.organizationId));
-    return res.json({ roles: result });
+    const { rows } = await query(
+      `SELECT id, name, permissions
+         FROM roles
+        WHERE organization_id = $1`,
+      [req.auth.organizationId],
+    );
+    return res.json({ roles: rows });
   } catch (error) {
     return next(error);
   }
@@ -95,9 +87,12 @@ usersRouter.post(
         organizationId: req.auth.organizationId,
         name,
         permissions,
-        createdAt: new Date(),
       };
-      await getDatabase().insert(roles).values(role);
+      await query(
+        `INSERT INTO roles (id, organization_id, name, permissions, created_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5)`,
+        [role.id, role.organizationId, role.name, JSON.stringify(role.permissions), new Date()],
+      );
       return res.status(201).json({
         role: { id: role.id, name: role.name, permissions: role.permissions },
       });
@@ -116,17 +111,14 @@ usersRouter.patch(
   requireOwner,
   async (req, res, next) => {
     try {
-      const db = getDatabase();
-      const [role] = await db
-        .select({ id: roles.id, name: roles.name })
-        .from(roles)
-        .where(
-          and(
-            eq(roles.id, req.params.roleId),
-            eq(roles.organizationId, req.auth.organizationId),
-          ),
-        )
-        .limit(1);
+      const { rows } = await query(
+        `SELECT id, name
+           FROM roles
+          WHERE id = $1 AND organization_id = $2
+          LIMIT 1`,
+        [req.params.roleId, req.auth.organizationId],
+      );
+      const role = rows[0];
       if (!role) {
         throw new HttpError(404, "Role not found");
       }
@@ -134,15 +126,12 @@ usersRouter.patch(
         throw new HttpError(400, "Built-in roles cannot be changed");
       }
       const permissions = validateRolePermissions(req.body?.permissions);
-      await db
-        .update(roles)
-        .set({ permissions })
-        .where(
-          and(
-            eq(roles.id, role.id),
-            eq(roles.organizationId, req.auth.organizationId),
-          ),
-        );
+      await query(
+        `UPDATE roles
+            SET permissions = $1::jsonb
+          WHERE id = $2 AND organization_id = $3`,
+        [JSON.stringify(permissions), role.id, req.auth.organizationId],
+      );
       return res.json({ role: { ...role, permissions } });
     } catch (error) {
       return next(error);
@@ -156,18 +145,14 @@ usersRouter.get(
   requirePermission("organization:read"),
   async (req, res, next) => {
     try {
-      const db = getDatabase();
-      const [organization] = await db
-        .select({
-          id: organizations.id,
-          name: organizations.name,
-          gstin: organizations.gstin,
-          pan: organizations.pan,
-          createdAt: organizations.createdAt,
-        })
-        .from(organizations)
-        .where(eq(organizations.id, req.auth.organizationId))
-        .limit(1);
+      const { rows } = await query(
+        `SELECT id, name, gstin, pan, created_at AS "createdAt"
+           FROM organizations
+          WHERE id = $1
+          LIMIT 1`,
+        [req.auth.organizationId],
+      );
+      const organization = rows[0];
       if (!organization) {
         throw new HttpError(404, "Organization not found");
       }
@@ -188,16 +173,21 @@ usersRouter.post(
       const email = normalizeEmail(req.body?.email);
       const roleId = requiredText(req.body?.roleId, "Role ID", 36);
       assertSmtpConfiguration();
-      const db = getDatabase();
-      const [existingUser] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
-      if (existingUser) {
+      const { rows: existingUsers } = await query(
+        `SELECT id FROM users WHERE email = $1 LIMIT 1`,
+        [email],
+      );
+      if (existingUsers[0]) {
         throw new HttpError(409, "A user with this email already exists");
       }
-      const [role] = await db
-        .select({ id: roles.id, name: roles.name })
-        .from(roles)
-        .where(and(eq(roles.id, roleId), eq(roles.organizationId, req.auth.organizationId)))
-        .limit(1);
+      const { rows: roleRows } = await query(
+        `SELECT id, name
+           FROM roles
+          WHERE id = $1 AND organization_id = $2
+          LIMIT 1`,
+        [roleId, req.auth.organizationId],
+      );
+      const role = roleRows[0];
       if (!role) {
         throw new HttpError(400, "Role does not belong to this organization");
       }
@@ -207,17 +197,22 @@ usersRouter.post(
 
       const rawToken = newOpaqueToken();
       const invitationId = randomUUID();
-      await db.insert(invitations).values({
-        id: invitationId,
-        organizationId: req.auth.organizationId,
-        roleId: role.id,
-        invitedBy: req.auth.id,
-        name,
-        email,
-        tokenHash: hashToken(rawToken),
-        expiresAt: new Date(Date.now() + 7 * 86400000),
-        createdAt: new Date(),
-      });
+      await query(
+        `INSERT INTO invitations
+           (id, organization_id, role_id, invited_by, name, email, token_hash, expires_at, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          invitationId,
+          req.auth.organizationId,
+          role.id,
+          req.auth.id,
+          name,
+          email,
+          hashToken(rawToken),
+          new Date(Date.now() + 7 * 86400000),
+          new Date(),
+        ],
+      );
       try {
         await sendEmail({
           to: email,
@@ -225,7 +220,7 @@ usersRouter.post(
           text: `Hello ${name}, you have been invited to join your organization as ${role.name}. Accept the invitation within 7 days: ${frontendUrl("/accept-invitation", rawToken)}`,
         });
       } catch (error) {
-        await db.delete(invitations).where(eq(invitations.id, invitationId));
+        await query(`DELETE FROM invitations WHERE id = $1`, [invitationId]);
         console.error("Invitation email delivery failed:", error);
         throw new HttpError(503, "Invitation email could not be sent");
       }
@@ -247,30 +242,39 @@ usersRouter.post(
     const token = requiredText(req.body?.token, "Invitation token", 128);
     const password = validatePassword(req.body?.password);
     const tokenHash = hashToken(token);
-    const db = getDatabase();
-    const [invitation] = await db
-      .select()
-      .from(invitations)
-      .where(and(eq(invitations.tokenHash, tokenHash), gt(invitations.expiresAt, new Date())))
-      .limit(1);
+    const { rows } = await query(
+      `SELECT id,
+              organization_id AS "organizationId",
+              role_id AS "roleId",
+              name,
+              email
+         FROM invitations
+        WHERE token_hash = $1 AND expires_at > $2
+        LIMIT 1`,
+      [tokenHash, new Date()],
+    );
+    const invitation = rows[0];
     if (!invitation) {
       throw new HttpError(400, "Invitation is invalid or expired");
     }
     const passwordHash = await bcrypt.hash(preparePassword(password), 12);
     const userId = randomUUID();
-    await db.transaction(async (tx) => {
-      await tx.insert(users).values({
-        id: userId,
-        organizationId: invitation.organizationId,
-        roleId: invitation.roleId,
-        name: invitation.name,
-        email: invitation.email,
-        passwordHash,
-        status: "active",
-        createdAt: new Date(),
-        },
+    await withTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO users (id, organization_id, role_id, name, email, password_hash, status, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          userId,
+          invitation.organizationId,
+          invitation.roleId,
+          invitation.name,
+          invitation.email,
+          passwordHash,
+          "active",
+          new Date(),
+        ],
       );
-      await tx.delete(invitations).where(eq(invitations.id, invitation.id));
+      await client.query(`DELETE FROM invitations WHERE id = $1`, [invitation.id]);
     });
     return res.status(201).json({ message: "Invitation accepted. You can now log in." });
   } catch (error) {

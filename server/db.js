@@ -1,25 +1,39 @@
-import mysql from "mysql2/promise";
-import { drizzle } from "drizzle-orm/mysql2";
-import * as schema from "./schema.js";
+import pg from "pg";
 
 let pool;
-let database;
 
-export function getDatabase() {
-  if (!database) {
+export function getPool() {
+  if (!pool) {
     if (!process.env.DATABASE_URL) {
       throw new Error("DATABASE_URL must be configured");
     }
-    pool = mysql.createPool(process.env.DATABASE_URL);
-    database = drizzle(pool, { schema, mode: "default" });
+    pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 5 });
   }
-  return database;
+  return pool;
+}
+
+export function query(text, params) {
+  return getPool().query(text, params);
+}
+
+export async function withTransaction(callback) {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const result = await callback(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function closeDatabase() {
   if (pool) {
     await pool.end();
     pool = undefined;
-    database = undefined;
   }
 }

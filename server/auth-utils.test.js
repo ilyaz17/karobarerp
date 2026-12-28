@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   hashToken,
   hasPermission,
+  hasValidGstinCheckCharacter,
   newOpaqueToken,
   normalizeEmail,
   preparePassword,
@@ -17,14 +18,28 @@ test("normalizes valid email addresses and rejects malformed addresses", () => {
   assert.throws(() => normalizeEmail("missing-at-sign"), HttpError);
 });
 
-test("validates optional GSTIN and PAN and enforces their relationship", () => {
-  assert.deepEqual(validateCompanyDetails({ gstin: "22aaaaa0000a1z5", pan: "aaaaa0000a" }), {
-    gstin: "22AAAAA0000A1Z5",
-    pan: "AAAAA0000A",
+test("validates required GSTIN and PAN including the GSTIN check character", () => {
+  assert.deepEqual(validateCompanyDetails({ gstin: "27aapfu0939f1zv", pan: "aapfu0939f" }), {
+    gstin: "27AAPFU0939F1ZV",
+    pan: "AAPFU0939F",
   });
-  assert.deepEqual(validateCompanyDetails({}), { gstin: null, pan: null });
+  assert.equal(hasValidGstinCheckCharacter("27AAPFU0939F1ZV"), true);
+  assert.equal(hasValidGstinCheckCharacter("27AAPFU0939F1ZX"), false);
+  assert.throws(() => validateCompanyDetails({}), /GSTIN is required/);
   assert.throws(
-    () => validateCompanyDetails({ gstin: "22AAAAA0000A1Z5", pan: "BBBBB1111B" }),
+    () => validateCompanyDetails({ gstin: "27AAPFU0939F1Z", pan: "AAPFU0939F" }),
+    /GSTIN format is invalid/,
+  );
+  assert.throws(
+    () => validateCompanyDetails({ gstin: "27AAPFU0939F1ZX", pan: "AAPFU0939F" }),
+    /GSTIN check character is invalid/,
+  );
+  assert.throws(
+    () => validateCompanyDetails({ gstin: "27AAPFU0939F1ZV" }),
+    /PAN is required/,
+  );
+  assert.throws(
+    () => validateCompanyDetails({ gstin: "27AAPFU0939F1ZV", pan: "BBBBB1111B" }),
     /PAN must match/,
   );
 });

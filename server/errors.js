@@ -6,5 +6,5 @@ export class HttpError extends Error {
 }
 
 export function isDuplicateEntry(error) {
-  return error?.code === "ER_DUP_ENTRY";
+  return error?.code === "23505";
 }

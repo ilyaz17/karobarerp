@@ -3,12 +3,12 @@ Karobar ERP is a cloud ERP built for Indian businesses. It covers GST-ready bill
 
 ## C1 API setup
 
-The Express API uses MySQL via Drizzle ORM. Create a MySQL database, copy `.env.example` to `.env`, configure the database, JWT secrets, and SMTP settings, then run `npm run db:migrate` and `npm run server`. The API also runs the idempotent schema migration at startup. `npm run dev` starts the API and Vite frontend.
+The Express API uses PostgreSQL via the `pg` driver, with plain SQL migrations in `db/migrations`. Copy `.env.example` to `.env`, configure the database, JWT secrets, and SMTP settings, then run `npm run db:migrate` and `npm run server`. The API also applies pending migrations at startup. `npm run dev` starts the API and Vite frontend.
 
 Required environment variables:
 
 ```text
-DATABASE_URL=mysql://user:password@localhost:3306/karobarerp
+DATABASE_URL=postgresql://user:password@host:5432/karobarerp
 JWT_ACCESS_SECRET=<unique random value of at least 32 characters>
 JWT_REFRESH_SECRET=<different unique random value of at least 32 characters>
 SMTP_HOST=<smtp host>

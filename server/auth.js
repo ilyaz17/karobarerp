@@ -1,7 +1,5 @@
 import jwt from "jsonwebtoken";
-import { and, eq } from "drizzle-orm";
-import { getDatabase } from "./db.js";
-import { roles, users } from "./schema.js";
+import { query } from "./db.js";
 import { HttpError } from "./errors.js";
 import { hasPermission } from "./auth-utils.js";
 
@@ -80,36 +78,29 @@ export async function authenticate(req, res, next) {
 
   try {
     const claims = verifyAccessToken(token);
-    const db = getDatabase();
-    const [result] = await db
-      .select({
-        id: users.id,
-        organizationId: users.organizationId,
-        name: users.name,
-        email: users.email,
-        roleId: roles.id,
-        roleName: roles.name,
-        permissions: roles.permissions,
-        status: users.status,
-      })
-      .from(users)
-      .innerJoin(
-        roles,
-        and(eq(roles.id, users.roleId), eq(roles.organizationId, users.organizationId)),
-      )
-      .where(
-        and(
-          eq(users.id, claims.sub),
-          eq(users.organizationId, claims.organizationId),
-          eq(users.status, "active"),
-        ),
-      )
-      .limit(1);
+    const { rows } = await query(
+      `SELECT u.id,
+              u.organization_id AS "organizationId",
+              u.name,
+              u.email,
+              r.id AS "roleId",
+              r.name AS "roleName",
+              r.permissions,
+              u.status
+         FROM users u
+         JOIN roles r
+           ON r.id = u.role_id AND r.organization_id = u.organization_id
+        WHERE u.id = $1
+          AND u.organization_id = $2
+          AND u.status = 'active'
+        LIMIT 1`,
+      [claims.sub, claims.organizationId],
+    );
 
-    if (!result) {
+    if (!rows[0]) {
       return next(new HttpError(401, "Authentication required"));
     }
-    req.auth = result;
+    req.auth = rows[0];
     return next();
   } catch (error) {
     if (error instanceof HttpError) {

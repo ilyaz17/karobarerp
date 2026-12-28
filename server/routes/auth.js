@@ -1,10 +1,8 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { and, eq, gt, isNull } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { getDatabase } from "../db.js";
-import { organizations, passwordResetTokens, refreshTokens, roles, users } from "../schema.js";
+import { query, withTransaction } from "../db.js";
 import { authenticate, assertAuthConfiguration, createAccessToken, createRefreshToken } from "../auth.js";
 import { hashToken, newOpaqueToken, normalizeEmail, preparePassword, validateCompanyDetails, validatePassword } from "../auth-utils.js";
 import { HttpError, isDuplicateEntry } from "../errors.js";
@@ -40,17 +38,13 @@ function publicUser(user) {
 }
 
 async function createSession(user, res) {
-  const db = getDatabase();
   const tokenId = randomUUID();
   const { token, expiresAt } = createRefreshToken(user, tokenId);
-  await db.insert(refreshTokens).values({
-    id: tokenId,
-    userId: user.id,
-    tokenHash: hashToken(token),
-    expiresAt,
-    revokedAt: null,
-    createdAt: new Date(),
-  });
+  await query(
+    `INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, revoked_at, created_at)
+     VALUES ($1, $2, $3, $4, NULL, $5)`,
+    [tokenId, user.id, hashToken(token), expiresAt, new Date()],
+  );
   res.cookie(refreshCookie, token, cookieOptions());
   return createAccessToken(user);
 }
@@ -96,48 +90,38 @@ authRouter.post("/signup", rateLimit({ max: 5, windowMs: 60 * 60 * 1000 }), asyn
     const adminRoleId = randomUUID();
     const memberRoleId = randomUUID();
     const userId = randomUUID();
-    const db = getDatabase();
+    const now = new Date();
 
-    await db.transaction(async (tx) => {
-      await tx.insert(organizations).values({
-        id: organizationId,
-        name: companyName,
-        ...taxDetails,
-        createdAt: new Date(),
-      });
-      await tx.insert(roles).values([
-        {
-          id: ownerRoleId,
+    await withTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO organizations (id, name, gstin, pan, created_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [organizationId, companyName, taxDetails.gstin, taxDetails.pan, now],
+      );
+      await client.query(
+        `INSERT INTO roles (id, organization_id, name, permissions, created_at)
+         VALUES ($1, $4, $5, $6::jsonb, $7),
+                ($2, $4, $8, $9::jsonb, $7),
+                ($3, $4, $10, $11::jsonb, $7)`,
+        [
+          ownerRoleId,
+          adminRoleId,
+          memberRoleId,
           organizationId,
-          name: "Owner",
-          permissions: ["*"],
-          createdAt: new Date(),
-        },
-        {
-          id: adminRoleId,
-          organizationId,
-          name: "Admin",
-          permissions: ["organization:read", "users:read", "users:invite"],
-          createdAt: new Date(),
-        },
-        {
-          id: memberRoleId,
-          organizationId,
-          name: "Member",
-          permissions: ["organization:read"],
-          createdAt: new Date(),
-        },
-      ]);
-      await tx.insert(users).values({
-        id: userId,
-        organizationId,
-        roleId: ownerRoleId,
-        name,
-        email,
-        passwordHash,
-        status: "active",
-        createdAt: new Date(),
-      });
+          "Owner",
+          JSON.stringify(["*"]),
+          now,
+          "Admin",
+          JSON.stringify(["organization:read", "users:read", "users:invite"]),
+          "Member",
+          JSON.stringify(["organization:read"]),
+        ],
+      );
+      await client.query(
+        `INSERT INTO users (id, organization_id, role_id, name, email, password_hash, status, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [userId, organizationId, ownerRoleId, name, email, passwordHash, "active", now],
+      );
     });
 
     const user = { id: userId, organizationId, roleId: ownerRoleId, name, email };
@@ -158,8 +142,20 @@ authRouter.post("/login", rateLimit({ max: 10, windowMs: 15 * 60 * 1000 }), asyn
     if (typeof req.body?.password !== "string") {
       throw new HttpError(400, "Password is required");
     }
-    const db = getDatabase();
-    const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    const { rows } = await query(
+      `SELECT id,
+              organization_id AS "organizationId",
+              role_id AS "roleId",
+              name,
+              email,
+              password_hash AS "passwordHash",
+              status
+         FROM users
+        WHERE email = $1
+        LIMIT 1`,
+      [email],
+    );
+    const user = rows[0];
     if (
       !user ||
       user.status !== "active" ||
@@ -182,36 +178,41 @@ authRouter.post("/refresh", async (req, res, next) => {
       throw new HttpError(401, "Authentication required");
     }
     const claims = verifyRefreshToken(token);
-    const db = getDatabase();
-    const [session] = await db
-      .select({ id: refreshTokens.id, expiresAt: refreshTokens.expiresAt, revokedAt: refreshTokens.revokedAt })
-      .from(refreshTokens)
-      .where(and(eq(refreshTokens.id, claims.jti), eq(refreshTokens.tokenHash, hashToken(token))))
-      .limit(1);
+    const { rows: sessions } = await query(
+      `SELECT id, expires_at AS "expiresAt", revoked_at AS "revokedAt"
+         FROM refresh_tokens
+        WHERE id = $1 AND token_hash = $2
+        LIMIT 1`,
+      [claims.jti, hashToken(token)],
+    );
+    const session = sessions[0];
     if (!session || session.revokedAt || session.expiresAt <= new Date()) {
       throw new HttpError(401, "Authentication required");
     }
 
-    const [user] = await db
-      .select({
-        id: users.id,
-        organizationId: users.organizationId,
-        roleId: users.roleId,
-        name: users.name,
-        email: users.email,
-      })
-      .from(users)
-      .where(and(eq(users.id, claims.sub), eq(users.status, "active")))
-      .limit(1);
+    const { rows: users } = await query(
+      `SELECT id,
+              organization_id AS "organizationId",
+              role_id AS "roleId",
+              name,
+              email
+         FROM users
+        WHERE id = $1 AND status = 'active'
+        LIMIT 1`,
+      [claims.sub],
+    );
+    const user = users[0];
     if (!user) {
       throw new HttpError(401, "Authentication required");
     }
 
-    const [updated] = await db
-      .update(refreshTokens)
-      .set({ revokedAt: new Date() })
-      .where(and(eq(refreshTokens.id, session.id), isNull(refreshTokens.revokedAt)));
-    if (updated.affectedRows !== 1) {
+    const updated = await query(
+      `UPDATE refresh_tokens
+          SET revoked_at = $1
+        WHERE id = $2 AND revoked_at IS NULL`,
+      [new Date(), session.id],
+    );
+    if (updated.rowCount !== 1) {
       throw new HttpError(401, "Authentication required");
     }
     const accessToken = await createSession(user, res);
@@ -232,11 +233,12 @@ authRouter.post("/logout", async (req, res, next) => {
   try {
     const token = getRefreshToken(req);
     if (token) {
-      const db = getDatabase();
-      await db
-        .update(refreshTokens)
-        .set({ revokedAt: new Date() })
-        .where(and(eq(refreshTokens.tokenHash, hashToken(token)), isNull(refreshTokens.revokedAt)));
+      await query(
+        `UPDATE refresh_tokens
+            SET revoked_at = $1
+          WHERE token_hash = $2 AND revoked_at IS NULL`,
+        [new Date(), hashToken(token)],
+      );
     }
     clearRefreshCookie(res);
     return res.sendStatus(204);
@@ -259,8 +261,11 @@ authRouter.post("/password/forgot", rateLimit({ max: 5, windowMs: 60 * 60 * 1000
   try {
     const email = normalizeEmail(req.body?.email);
     assertSmtpConfiguration();
-    const db = getDatabase();
-    const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+    const { rows } = await query(
+      `SELECT id, email, status FROM users WHERE email = $1 LIMIT 1`,
+      [email],
+    );
+    const user = rows[0];
     if (!user || user.status !== "active") {
       return res.status(202).json({ message: "If the account exists, password reset instructions will be emailed" });
     }
@@ -268,19 +273,18 @@ authRouter.post("/password/forgot", rateLimit({ max: 5, windowMs: 60 * 60 * 1000
     const rawToken = newOpaqueToken();
     const resetId = randomUUID();
     const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
-    await db.transaction(async (tx) => {
-      await tx
-        .update(passwordResetTokens)
-        .set({ usedAt: new Date() })
-        .where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.usedAt)));
-      await tx.insert(passwordResetTokens).values({
-        id: resetId,
-        userId: user.id,
-        tokenHash: hashToken(rawToken),
-        expiresAt,
-        usedAt: null,
-        createdAt: new Date(),
-      });
+    await withTransaction(async (client) => {
+      await client.query(
+        `UPDATE password_reset_tokens
+            SET used_at = $1
+          WHERE user_id = $2 AND used_at IS NULL`,
+        [new Date(), user.id],
+      );
+      await client.query(
+        `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at, used_at, created_at)
+         VALUES ($1, $2, $3, $4, NULL, $5)`,
+        [resetId, user.id, hashToken(rawToken), expiresAt, new Date()],
+      );
     });
     try {
       await sendEmail({
@@ -289,7 +293,7 @@ authRouter.post("/password/forgot", rateLimit({ max: 5, windowMs: 60 * 60 * 1000
         text: `Use this link within 30 minutes to reset your password: ${frontendUrl("/reset-password", rawToken)}`,
       });
     } catch (error) {
-      await db.delete(passwordResetTokens).where(eq(passwordResetTokens.id, resetId));
+      await query(`DELETE FROM password_reset_tokens WHERE id = $1`, [resetId]);
       console.error("Password reset email delivery failed:", error);
       return res.status(202).json({ message: "If the account exists, password reset instructions will be emailed" });
     }
@@ -304,46 +308,50 @@ authRouter.post("/password/reset", rateLimit({ max: 10, windowMs: 60 * 60 * 1000
     const token = requireText(req.body?.token, "Reset token", 128);
     const password = validatePassword(req.body?.password);
     const tokenHash = hashToken(token);
-    const db = getDatabase();
-    const [reset] = await db
-      .select()
-      .from(passwordResetTokens)
-      .where(
-        and(
-          eq(passwordResetTokens.tokenHash, tokenHash),
-          isNull(passwordResetTokens.usedAt),
-          gt(passwordResetTokens.expiresAt, new Date()),
-        ),
-      )
-      .limit(1);
+    const { rows } = await query(
+      `SELECT id, user_id AS "userId"
+         FROM password_reset_tokens
+        WHERE token_hash = $1
+          AND used_at IS NULL
+          AND expires_at > $2
+        LIMIT 1`,
+      [tokenHash, new Date()],
+    );
+    const reset = rows[0];
     if (!reset) {
       throw new HttpError(400, "Reset token is invalid or expired");
     }
 
     const passwordHash = await bcrypt.hash(preparePassword(password), 12);
-    await db.transaction(async (tx) => {
-      const [updated] = await tx
-        .update(passwordResetTokens)
-        .set({ usedAt: new Date() })
-        .where(
-          and(
-            eq(passwordResetTokens.id, reset.id),
-            isNull(passwordResetTokens.usedAt),
-            gt(passwordResetTokens.expiresAt, new Date()),
-          ),
-        );
-      if (updated.affectedRows !== 1) {
+    await withTransaction(async (client) => {
+      const now = new Date();
+      const updated = await client.query(
+        `UPDATE password_reset_tokens
+            SET used_at = $1
+          WHERE id = $2
+            AND used_at IS NULL
+            AND expires_at > $1`,
+        [now, reset.id],
+      );
+      if (updated.rowCount !== 1) {
         throw new HttpError(400, "Reset token is invalid or expired");
       }
-      await tx.update(users).set({ passwordHash }).where(eq(users.id, reset.userId));
-      await tx
-        .update(refreshTokens)
-        .set({ revokedAt: new Date() })
-        .where(and(eq(refreshTokens.userId, reset.userId), isNull(refreshTokens.revokedAt)));
-      await tx
-        .update(passwordResetTokens)
-        .set({ usedAt: new Date() })
-        .where(and(eq(passwordResetTokens.userId, reset.userId), isNull(passwordResetTokens.usedAt)));
+      await client.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [
+        passwordHash,
+        reset.userId,
+      ]);
+      await client.query(
+        `UPDATE refresh_tokens
+            SET revoked_at = $1
+          WHERE user_id = $2 AND revoked_at IS NULL`,
+        [now, reset.userId],
+      );
+      await client.query(
+        `UPDATE password_reset_tokens
+            SET used_at = $1
+          WHERE user_id = $2 AND used_at IS NULL`,
+        [now, reset.userId],
+      );
     });
     clearRefreshCookie(res);
     return res.json({ message: "Password has been reset. Please log in again." });

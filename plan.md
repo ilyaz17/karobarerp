@@ -22,7 +22,7 @@ Karobar ERP is a cloud ERP built for Indian businesses. It covers GST-ready bill
 | Frontend | React (pure JavaScript, no TypeScript), Vite, React Router, TanStack Query |
 | UI | shadcn ui + Tailwind CSS, Lucide icons, TanStack Table, Recharts |
 | Backend | Node.js, Express.js (pure JavaScript) |
-| Database | MySQL with dizzle |
+| Database | PostgreSQL (pg driver), plain SQL migrations |
 | Auth | JWT access and refresh tokens, bcrypt, role-based access control (RBAC) |
 | Payments | Razorpay (subscriptions, payment links, webhooks, UPI, cards, netbanking) |
 | Files |local storage for invoices, PDFs, and attachments |
@@ -30,7 +30,7 @@ Karobar ERP is a cloud ERP built for Indian businesses. It covers GST-ready bill
 | Dev tools | Claude Code and Antigravity for coding and review |
 | Hosting | VPS |
 
-*Note: MySQL is used in place of MongoDB, so the stack is MERN with MySQL.*
+*Note: PostgreSQL is used in place of MongoDB for the relational data model.*
 
 ## **4\. Module Plan (15 Modules)**
 
